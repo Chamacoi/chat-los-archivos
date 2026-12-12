@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consulta · Los archivos</title>
+<style>
+  :root { --fondo:#14131a; --panel:#1d1c25; --borde:#2e2c3a; --texto:#e7e5ee; --tenue:#9c98ad; --acento:#c9a86a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         background:var(--fondo); color:var(--texto); display:flex; flex-direction:column; height:100vh; }
+  header { padding:14px 20px; border-bottom:1px solid var(--borde); display:flex; gap:14px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:15px; font-weight:600; letter-spacing:.02em; }
+  header .estado { color:var(--tenue); font-size:12.5px; }
+  header .estado b { color:var(--acento); font-weight:600; }
+  main { flex:1; overflow-y:auto; padding:22px 20px 8px; }
+  .hilo { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }
+  .turno { display:flex; flex-direction:column; gap:8px; }
+  .quien { font-size:11.5px; text-transform:uppercase; letter-spacing:.09em; color:var(--tenue); }
+  .burbuja { padding:13px 16px; border-radius:12px; background:var(--panel); border:1px solid var(--borde); white-space:pre-wrap; }
+  .yo .burbuja { background:#23212c; }
+  .fuentes { display:flex; flex-direction:column; gap:6px; margin-top:2px; }
+  .fuentes .titulo { font-size:11.5px; text-transform:uppercase; letter-spacing:.09em; color:var(--tenue); }
+  details { background:#191822; border:1px solid var(--borde); border-radius:9px; padding:8px 12px; }
+  details summary { cursor:pointer; font-size:13px; color:var(--acento); }
+  details summary span { color:var(--tenue); }
+  details pre { white-space:pre-wrap; font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+                color:#c7c3d4; margin:8px 0 0; max-height:220px; overflow:auto; }
+  .bienvenida { color:var(--tenue); max-width:760px; margin:0 auto 10px; }
+  .bienvenida p { margin:0 0 10px; }
+  .bienvenida code { background:#23212c; padding:1px 5px; border-radius:4px; color:var(--acento); }
+  form { border-top:1px solid var(--borde); padding:12px 20px 16px; background:#17161e; }
+  .barra { max-width:760px; margin:0 auto; display:flex; gap:10px; align-items:flex-end; }
+  textarea { flex:1; resize:none; min-height:46px; max-height:180px; padding:12px 14px; border-radius:10px;
+             border:1px solid var(--borde); background:#23212c; color:var(--texto); font:inherit; }
+  textarea:focus { outline:none; border-color:var(--acento); }
+  button { padding:12px 18px; border-radius:10px; border:1px solid #3a3646; background:var(--acento);
+           color:#1a1820; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  .opciones { max-width:760px; margin:8px auto 0; display:flex; gap:16px; align-items:center;
+              color:var(--tenue); font-size:12.5px; }
+  .opciones label { display:flex; gap:6px; align-items:center; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Consulta · Los archivos</h1>
+  <div class="estado" id="estado">cargando…</div>
+</header>
+
+<main id="hilo">
+  <div class="hilo" id="turnos">
+    <div class="bienvenida">
+      <p>Pregunta sobre el corpus del proyecto: apuntes, manuscrito, estudios, cronología, glosario.</p>
+      <p>Cada respuesta cita el fichero y las líneas, así que puedes comprobarla en el repositorio con
+         <code>~/los-archivos/APUNTES.md</code> y compañía.</p>
+      <p>Prueba: <em>¿en qué estado está I.29?</em> · <em>¿qué dijo El Servidor en I.28?</em> ·
+         <em>¿cuántas palabras hay y en qué capítulo va?</em></p>
+    </div>
+  </div>
+</main>
+
+<form id="form">
+  <div class="barra">
+    <textarea id="pregunta" rows="1" placeholder="Escribe tu pregunta y pulsa Intro…"></textarea>
+    <button id="enviar" type="submit">Preguntar</button>
+  </div>
+  <div class="opciones">
+    <label><input type="checkbox" id="soloRecuperar"> Solo recuperar fragmentos (sin modelo)</label>
+    <span id="pista"></span>
+  </div>
+</form>
+
+<script>
+const $ = s => document.querySelector(s);
+const turnos = $('#turnos');
+const caja = $('#pregunta');
+const boton = $('#enviar');
+let ocupado = false;
+
+fetch('/api/salud').then(r => r.json()).then(d => {
+  $('#estado').innerHTML = `<b>${d.chunks}</b> fragmentos · ${d.vocabulario} términos · `
+    + (d.clave ? `modelo <b>${d.modelo}</b>` : '<b>sin clave: solo recuperación</b>');
+  leerHash();
+}).catch(() => $('#estado').textContent = 'no se pudo leer la KB');
+
+function añade(clase, quien, html) {
+  const t = document.createElement('div');
+  t.className = 'turno ' + clase;
+  t.innerHTML = `<div class="quien">${quien}</div><div class="burbuja">${html}</div>`;
+  turnos.appendChild(t);
+  t.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  return t;
+}
+
+function pintaFuentes(cont, fuentes) {
+  if (!fuentes || !fuentes.length) return;
+  const caja = document.createElement('div');
+  caja.className = 'fuentes';
+  caja.innerHTML = '<div class="titulo">fragmentos usados</div>';
+  for (const f of fuentes) {
+    const d = document.createElement('details');
+    const suma = document.createElement('summary');
+    suma.innerHTML = `${f.fichero}:${f.lineas} <span>· ${f.score} · ${f.breadcrumb}</span>`;
+    const pre = document.createElement('pre');
+    pre.textContent = f.extracto + (f.extracto.length >= 400 ? '…' : '');
+    d.append(suma, pre);
+    caja.appendChild(d);
+  }
+  cont.appendChild(caja);
+}
+
+async function pregunta(texto) {
+  if (ocupado || !texto.trim()) return;
+  ocupado = true; boton.disabled = true;
+  try {
+    añade('yo', 'tú', texto.replace(/</g, '&lt;'));
+    const espera = añade('bot', 'consulta', 'buscando en la base…');
+    const r = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pregunta: texto, solo_recuperar: $('#soloRecuperar').checked })
+    });
+    const d = await r.json();
+    espera.remove();
+    const cuerpo = d.respuesta || d.aviso || d.error || '(sin respuesta)';
+    const t = añade('bot', d.error ? 'error' : 'consulta',
+      cuerpo.replace(/</g, '&lt;') + (d.meta ? `\n\n— ${d.meta}` : ''));
+    pintaFuentes(t, d.fuentes);
+  } catch (e) {
+    añade('bot', 'error', 'Fallo de red: ' + e.message);
+  } finally {
+    ocupado = false; boton.disabled = false; caja.focus();
+  }
+}
+
+$('#form').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = caja.value;
+  caja.value = ''; caja.style.height = 'auto';
+  pregunta(t);
+});
+
+caja.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#form').requestSubmit(); }
+});
+caja.addEventListener('input', () => {
+  caja.style.height = 'auto';
+  caja.style.height = Math.min(caja.scrollHeight, 180) + 'px';
+});
+
+// ?p=... permite lanzar una pregunta desde la barra de direcciones
+function leerHash() {
+  const p = new URLSearchParams(location.search).get('p');
+  if (p) { history.replaceState(null, '', location.pathname); pregunta(p); }
+}
+caja.focus();
+</script>
+</body>
+</html>

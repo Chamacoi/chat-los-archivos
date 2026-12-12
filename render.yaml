@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: chat-los-archivos
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "python chat.py"
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      # La clave NUNCA va en el repositorio: se pega en el panel de Render.
+      - key: CHAT_API_KEY
+        sync: false
+      - key: CHAT_MODELO
+        value: deepseek/deepseek-v4.1-flash-1017
+      # Topes de gasto (en memoria; se reinician al desplegar).
+      - key: CHAT_LIMITE_POR_IP_HORA
+        value: "15"
+      - key: CHAT_TOPE_DIARIO
+        value: "200"
+      - key: CHAT_MAX_TOKENS
+        value: "3000"

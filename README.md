@@ -1,0 +1,72 @@
+# chat-los-archivos
+
+Chatbot que responde preguntas sobre el corpus del proyecto **«Los archivos»** (un libro de no
+ficción literaria que se escribe en <https://github.com/Chamacoi/Los-Archivos>) consultando una base
+de conocimiento extraída de sus propios apuntes, manuscrito y estudios.
+
+Cada respuesta cita el fichero y las líneas de donde sale, para poder comprobarla en el repositorio
+del libro.
+
+## Cómo funciona
+
+1. Carga en memoria `kb.jsonl` (1.261 fragmentos del corpus, ~1,6 MB) y construye un índice **BM25**.
+2. Puntúa los fragmentos contra la pregunta y se queda con los 8 mejores, con un máximo de 3 por
+   fichero.
+3. Los mete en el prompt, con su ubicación, y llama a un modelo vía OpenRouter.
+4. Devuelve la respuesta junto con los fragmentos usados.
+
+Sin base de datos, sin vectores, sin dependencias: solo la biblioteca estándar de Python. El
+servicio entero ocupa menos de 100 MB de RAM, así que cabe en el plan gratuito de Render.
+
+Los fragmentos coinciden con el texto público del repositorio del libro. La sección `SINOPSIS/`,
+que no se publica, queda fuera de la base de conocimiento.
+
+## Ejecutar en local
+
+```sh
+python3 chat.py          # http://127.0.0.1:8731/
+```
+
+Necesita `CHAT_API_KEY` con una clave de OpenRouter (o un `~/.pi/agent/auth.json` si vienes de `pi`).
+Sin clave funciona igual en modo recuperación: muestra los fragmentos y no llama a ningún modelo.
+
+## Variables de entorno
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `PORT` | `8731` | puerto (Render lo inyecta) |
+| `CHAT_HOST` | `0.0.0.0` | interfaz de escucha |
+| `CHAT_API_KEY` | — | clave de OpenRouter |
+| `CHAT_MODELO` | `deepseek/deepseek-v4.1-flash-1017` | modelo |
+| `CHAT_TOP` | `8` | fragmentos por consulta |
+| `CHAT_MAX_TOKENS` | `3000` | techo de la respuesta |
+| `CHAT_MAX_PREGUNTA` | `800` | longitud máxima de la pregunta |
+| `CHAT_LIMITE_POR_IP_HORA` | `15` | tope por IP |
+| `CHAT_TOPE_DIARIO` | `200` | tope global diario |
+| `CHAT_KB` | `kb.jsonl` | ruta del corpus |
+| `CHAT_PENALIZA_ARCHIVADO` | `1` | marca como archivo los repasos antiguos de §0 |
+| `CHAT_FACTOR_ARCHIVADO` | `0.45` | cuánto se les penaliza |
+
+## Desplegar en Render
+
+Incluye `render.yaml` (Blueprint): *New → Blueprint*, elige este repositorio y pega
+`CHAT_API_KEY` cuando lo pida. Si prefieres hacerlo a mano: *New → Web Service*, runtime **Python
+3**, build `pip install -r requirements.txt`, start `python chat.py`, health check `/healthz`.
+
+## Endpoints
+
+- `GET /` — la página.
+- `GET /healthz` — health check barato (no toca la KB ni el modelo).
+- `GET /api/salud` — fragmentos, modelo, contadores de tope.
+- `POST /api/chat` — `{"pregunta": "..."}` → respuesta + fuentes.
+- `POST /api/buscar` — `{"pregunta": "..."}` → solo fragmentos, sin gastar modelo.
+
+## Actualizar el corpus
+
+`kb.jsonl` es un volcado de la base de conocimiento del proyecto. Se regenera con `pi-knowledge`
+(`knowledge_update` + `knowledge_export`) y se sustituye el fichero; un `git push` basta para que
+Render vuelva a desplegar.
+
+## Licencia
+
+El código de este repositorio es libre de usar. El texto del libro pertenece a su autor.
