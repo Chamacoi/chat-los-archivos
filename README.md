@@ -12,7 +12,9 @@ del libro.
 1. Carga en memoria `kb.jsonl` (1.261 fragmentos del corpus, ~1,6 MB) y construye un índice **BM25**.
 2. Puntúa los fragmentos contra la pregunta y se queda con los 8 mejores, con un máximo de 3 por
    fichero.
-3. Los mete en el prompt, con su ubicación, y llama a un modelo vía OpenRouter.
+3. Los mete en el prompt, con su ubicación, y llama a un modelo vía OpenRouter: primero el
+   **gratuito** (`meta/muse-ember-1.1:free`) y, si ese falla (429 del proveedor, respuesta
+   vacía, tiempo agotado), el de pago como reserva.
 4. Devuelve la respuesta junto con los fragmentos usados.
 
 Sin base de datos, sin vectores, sin dependencias: solo la biblioteca estándar de Python. El
@@ -37,15 +39,51 @@ Sin clave funciona igual en modo recuperación: muestra los fragmentos y no llam
 | `PORT` | `8731` | puerto (Render lo inyecta) |
 | `CHAT_HOST` | `0.0.0.0` | interfaz de escucha |
 | `CHAT_API_KEY` | — | clave de OpenRouter |
-| `CHAT_MODELO` | `deepseek/deepseek-v4.1-flash-1017` | modelo |
+| `CHAT_MODELO` | `meta/muse-ember-1.1:free,deepseek/deepseek-v4.1-flash-1017` | modelos, en orden de intento (ver abajo) |
 | `CHAT_TOP` | `8` | fragmentos por consulta |
-| `CHAT_MAX_TOKENS` | `3000` | techo de la respuesta |
+| `CHAT_MAX_TOKENS` | `8000` | techo de la respuesta (los modelos que razonan gastan miles) |
 | `CHAT_MAX_PREGUNTA` | `800` | longitud máxima de la pregunta |
 | `CHAT_LIMITE_POR_IP_HORA` | `15` | tope por IP |
 | `CHAT_TOPE_DIARIO` | `200` | tope global diario |
 | `CHAT_KB` | `kb.jsonl` | ruta del corpus |
 | `CHAT_PENALIZA_ARCHIVADO` | `1` | marca como archivo los repasos antiguos de §0 |
 | `CHAT_FACTOR_ARCHIVADO` | `0.45` | cuánto se les penaliza |
+
+## Elegir modelo y cadena de reserva
+
+`CHAT_MODELO` admite una **lista separada por comas**: se intenta en orden y responde el
+primero que conteste. Si el primero devuelve 429 (límite del proveedor), una respuesta vacía o
+un tiempo agotado, se pasa al siguiente, y la respuesta lo dice en `meta` (`… · reserva 2/2`).
+Si fallan todos, la página muestra el motivo de cada uno en vez de un error opaco.
+
+La combinación desplegada es **gratis primero, de pago de reserva**:
+
+| Modelo | Coste medido | Latencia |
+|---|---|---|
+| `meta/muse-ember-1.1:free` | 0 $ | 16–20 s |
+| `deepseek/deepseek-v4.1-flash-1017` | 0,0006 $ | 4–7 s |
+
+La cuenta de OpenRouter permite **1000 peticiones diarias a modelos `:free`**; el tope propio
+del servicio (200/día) queda por debajo. Para no gastar nunca, pon un solo modelo:
+`CHAT_MODELO=meta/muse-ember-1.1:free`.
+
+Antes de cambiar de modelo o de proveedor, **pruébalo con el corpus real** sin tocar el servicio:
+
+```sh
+# qué modelos ve tu clave
+python3 herramientas/probar_proveedor.py --listar --base https://api.openai.com/v1
+
+# una pregunta real con el prompt y los fragmentos que usa el servicio
+python3 herramientas/probar_proveedor.py --base https://api.openai.com/v1 \
+  --modelo <id> --pregunta "¿Qué se decide con el cuadrante del año pasado?" --tokens 8000
+```
+
+La clave se lee de `CHAT_API_KEY` o de `~/.config/chat-los-archivos/clave` (línea única,
+`chmod 600`), y solo se imprime su huella SHA-256.
+
+**La API de OpenAI no tiene plan gratuito** (sin créditos responde
+`credit_balance_exhausted`), y sus modelos no incluyen ningún `deepseek`: el "DeepSeek R1" de
+la web de OpenAI no se puede llamar por API. Comprobado el 2026-12-12 con una clave real.
 
 ## Desplegar en Render
 
@@ -57,7 +95,7 @@ Incluye `render.yaml` (Blueprint): *New → Blueprint*, elige este repositorio y
 
 - `GET /` — la página.
 - `GET /healthz` — health check barato (no toca la KB ni el modelo).
-- `GET /api/salud` — fragmentos, modelo, contadores de tope.
+- `GET /api/salud` — fragmentos, modelos (lista), contadores de tope.
 - `POST /api/chat` — `{"pregunta": "..."}` → respuesta + fuentes.
 - `POST /api/buscar` — `{"pregunta": "..."}` → solo fragmentos, sin gastar modelo.
 

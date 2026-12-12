@@ -80,7 +80,9 @@ let ocupado = false;
 
 fetch('/api/salud').then(r => r.json()).then(d => {
   $('#estado').innerHTML = `<b>${d.chunks}</b> fragmentos · ${d.vocabulario} términos · `
-    + (d.clave ? `modelo <b>${d.modelo}</b>` : '<b>sin clave: solo recuperación</b>');
+    + (d.clave ? `modelo <b>${(d.modelos || [d.modelo])[0]}</b>`
+        + ((d.modelos || []).length > 1 ? ` <span title="reserva">+${d.modelos.length - 1}</span>` : '')
+      : '<b>sin clave: solo recuperación</b>');
   leerHash();
 }).catch(() => $('#estado').textContent = 'no se pudo leer la KB');
 

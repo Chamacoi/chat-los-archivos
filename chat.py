@@ -37,10 +37,20 @@ def _ruta_kb() -> Path:
 
 
 KB = _ruta_kb()
-MODELO = os.environ.get("CHAT_MODELO", "deepseek/deepseek-v4.1-flash-1017")
+# Lista de modelos separada por comas, en orden de intento. El primero es el que se usa
+# normalmente; los siguientes son reserva para cuando el primero falla (429 del proveedor,
+# respuesta vacía, tiempo agotado). Así el servicio puede ir con un modelo gratuito y
+# caer a uno de pago solo en el caso raro.
+MODELOS = [m.strip() for m in os.environ.get(
+    "CHAT_MODELO",
+    "meta/muse-ember-1.1:free,deepseek/deepseek-v4.1-flash-1017",
+).split(",") if m.strip()]
+MODELO = MODELOS[0]  # el preferido, para /api/salud y los mensajes
 TOP_K = int(os.environ.get("CHAT_TOP", "8"))
 MAX_POR_FICHERO = int(os.environ.get("CHAT_MAX_POR_FICHERO", "3"))
-MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "3000"))
+# Los modelos de razonamiento gastan miles de tokens pensando antes de escribir: con un
+# techo bajo devuelven `content` vacío. 8000 deja sitio al razonamiento y a la respuesta.
+MAX_TOKENS = int(os.environ.get("CHAT_MAX_TOKENS", "8000"))
 MAX_PREGUNTA = int(os.environ.get("CHAT_MAX_PREGUNTA", "800"))
 URL_API = "https://openrouter.ai/api/v1/chat/completions"
 AUTH_PI = Path.home() / ".pi" / "agent" / "auth.json"
@@ -272,12 +282,11 @@ def construye_prompt(consulta: str, frags) -> str:
     return "\n".join(partes)
 
 
-def consulta_modelo(consulta: str, frags):
-    clave = clave_api()
-    if not clave:
-        return None, "No hay clave de API. El prototipo funciona en modo recuperación: mira los fragmentos."
+def _llama(modelo: str, consulta: str, frags):
+    """Una llamada a un modelo concreto. Devuelve (texto, error). Si texto es None, error
+    dice por qué; quien llama decide si prueba con el siguiente de la lista."""
     cuerpo = {
-        "model": MODELO,
+        "model": modelo,
         "messages": [
             {"role": "system", "content": SISTEMA},
             {"role": "user", "content": construye_prompt(consulta, frags)},
@@ -289,7 +298,7 @@ def consulta_modelo(consulta: str, frags):
         URL_API,
         data=json.dumps(cuerpo).encode(),
         headers={
-            "Authorization": f"Bearer {clave}",
+            "Authorization": f"Bearer {clave_api()}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost",
             "X-Title": "chat-los-archivos",
@@ -300,10 +309,10 @@ def consulta_modelo(consulta: str, frags):
         with urllib.request.urlopen(req, timeout=120) as r:
             d = json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        detalle = e.read().decode(errors="replace")[:300]
-        return None, f"Error HTTP {e.code} del proveedor: {detalle}"
+        detalle = e.read().decode(errors="replace")[:200]
+        return None, f"HTTP {e.code}: {detalle}"
     except Exception as e:
-        return None, f"Error al llamar al modelo: {type(e).__name__}: {e}"
+        return None, f"{type(e).__name__}: {e}"
     # `content` puede llegar null: cuando el razonamiento del modelo consume todo el
     # presupuesto de tokens, el proveedor devuelve el mensaje vacío con finish_reason.
     try:
@@ -313,14 +322,29 @@ def consulta_modelo(consulta: str, frags):
         fin = eleccion.get("finish_reason") or "?"
         usados = (d.get("usage") or {}).get("completion_tokens", "?")
     except (KeyError, IndexError, AttributeError):
-        return None, f"Respuesta inesperada del proveedor: {json.dumps(d)[:300]}"
+        return None, f"respuesta inesperada: {json.dumps(d)[:200]}"
     if not txt:
-        return None, (
-            "El modelo devolvió una respuesta vacía "
-            f"(finish_reason={fin}, tokens={usados}). Prueba a reformular la pregunta "
-            "o a subir CHAT_MAX_TOKENS."
-        )
-    return txt, f"{time.time() - t0:.1f}s · {usados} tokens"
+        return None, f"respuesta vacía (finish_reason={fin}, tokens={usados})"
+    return txt, f"{time.time() - t0:.1f}s · {usados} tokens · {modelo}"
+
+
+def consulta_modelo(consulta: str, frags):
+    """Recorre MODELOS en orden. Devuelve (texto, meta) del primero que conteste; si
+    fallan todos, (None, motivo) con lo que dijo cada uno."""
+    if not clave_api():
+        return None, "No hay clave de API. El prototipo funciona en modo recuperación: mira los fragmentos."
+    fallos = []
+    for n, modelo in enumerate(MODELOS):
+        texto, info = _llama(modelo, consulta, frags)
+        if texto is not None:
+            if fallos:
+                # quedó claro que el primero no servía: se dice, no se esconde
+                return texto, f"{info} · reserva {n + 1}/{len(MODELOS)}"
+            return texto, info
+        fallos.append(f"{modelo}: {info}")
+        if n + 1 < len(MODELOS):
+            print(f"[modelo] {modelo} falló ({info}); se prueba el siguiente", flush=True)
+    return None, "Ningún modelo contestó. " + " | ".join(fallos)
 
 
 # ---------------------------------------------------------------------- servidor
@@ -378,7 +402,7 @@ class Manejador(BaseHTTPRequestHandler):
             ix = self.indice
             return self._envia(200, {
                 "kb": str(ix.ruta), "chunks": ix.n, "vocabulario": len(ix.df),
-                "modelo": MODELO, "clave": bool(clave_api()), "tope": self.tope.estado(),
+                "modelo": MODELO, "modelos": MODELOS, "clave": bool(clave_api()), "tope": self.tope.estado(),
                 "corpus": ix.huella,
             })
         if self.path in ("/healthz", "/health"):
@@ -431,7 +455,7 @@ class Manejador(BaseHTTPRequestHandler):
 def main():
     ix = Indice(KB)
     print(f"[kb] {ix.n} fragmentos de {ix.ruta}  ({ix.ruta.stat().st_size/1024:.0f} KB, {len(ix.df)} términos)", flush=True)
-    print(f"[kb] modelo: {MODELO}   clave: {'sí' if clave_api() else 'NO (modo recuperación)'}", flush=True)
+    print(f"[kb] modelos: {' -> '.join(MODELOS)}   clave: {'sí' if clave_api() else 'NO (modo recuperación)'}", flush=True)
     print(f"[kb] penalización de §0 archivado: {'sí' if PENALIZA_ARCHIVADO else 'no'} "
           f"(factor {FACTOR_ARCHIVADO}, {ix.n_archivados} fragmentos afectados)", flush=True)
     Manejador.indice = ix

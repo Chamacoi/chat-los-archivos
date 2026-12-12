@@ -14,11 +14,11 @@ services:
       - key: CHAT_API_KEY
         sync: false
       - key: CHAT_MODELO
-        value: deepseek/deepseek-v4.1-flash-1017
+        value: "meta/muse-ember-1.1:free,deepseek/deepseek-v4.1-flash-1017"
       # Topes de gasto (en memoria; se reinician al desplegar).
       - key: CHAT_LIMITE_POR_IP_HORA
         value: "15"
       - key: CHAT_TOPE_DIARIO
         value: "200"
       - key: CHAT_MAX_TOKENS
-        value: "3000"
+        value: "8000"
