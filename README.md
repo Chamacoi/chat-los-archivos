@@ -61,6 +61,22 @@ Incluye `render.yaml` (Blueprint): *New → Blueprint*, elige este repositorio y
 - `POST /api/chat` — `{"pregunta": "..."}` → respuesta + fuentes.
 - `POST /api/buscar` — `{"pregunta": "..."}` → solo fragmentos, sin gastar modelo.
 
+## Realinear las líneas del corpus
+
+`pi-knowledge` reutiliza los fragmentos que no han cambiado y conserva sus números de línea
+antiguos. Si el fichero crece por arriba —y `APUNTES.md` crece por arriba en cada sesión—, las
+citas acaban apuntando a líneas que ya no corresponden. `herramientas/reparar_lineas.py`
+localiza el contenido completo de cada fragmento en el fichero real y reescribe
+`start_line`/`end_line`:
+
+```sh
+python3 herramientas/reparar_lineas.py kb.jsonl ~/los-archivos kb.jsonl.nuevo
+```
+
+Medido sobre el export del 2026-12-12: de un 30 % de fragmentos correctamente situados a un
+100 %. La huella del corpus desplegado se publica en `/healthz` (`corpus`), para saber qué
+versión está sirviendo el servicio.
+
 ## Actualizar el corpus
 
 `kb.jsonl` es un volcado de la base de conocimiento del proyecto. Se regenera con `pi-knowledge`

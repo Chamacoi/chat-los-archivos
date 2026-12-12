@@ -6,6 +6,7 @@ Sin dependencias: solo la biblioteca estándar de Python 3.9+.
 No escribe nada en disco. No toca el repositorio de la obra.
 Para borrarlo todo:  rm -rf ~/chat-los-archivos
 """
+import hashlib
 import json
 import os
 import re
@@ -190,6 +191,10 @@ class Indice:
                     self.df[t] = self.df.get(t, 0) + 1
         self.avgdl = (sum(len(d) for d in self.docs) / len(self.docs)) if self.docs else 0.0
         self.n = len(self.docs)
+        try:
+            self.huella = hashlib.sha256(self.ruta.read_bytes()).hexdigest()[:12]
+        except OSError:
+            self.huella = "?"
 
     def quizas_recarga(self):
         try:
@@ -374,10 +379,12 @@ class Manejador(BaseHTTPRequestHandler):
             return self._envia(200, {
                 "kb": str(ix.ruta), "chunks": ix.n, "vocabulario": len(ix.df),
                 "modelo": MODELO, "clave": bool(clave_api()), "tope": self.tope.estado(),
+                "corpus": ix.huella,
             })
         if self.path in ("/healthz", "/health"):
             # ruta barata para el health check de Render: no toca el modelo ni la KB
-            return self._envia(200, {"ok": True, "chunks": self.indice.n})
+            return self._envia(200, {"ok": True, "chunks": self.indice.n,
+                                     "corpus": self.indice.huella})
         return self._envia(404, {"error": "no existe"})
 
     def _post(self):
@@ -429,6 +436,7 @@ def main():
           f"(factor {FACTOR_ARCHIVADO}, {ix.n_archivados} fragmentos afectados)", flush=True)
     Manejador.indice = ix
     Manejador.tope = TopeGasto(LIMITE_POR_IP_HORA, TOPE_DIARIO)
+    print(f"[kb] huella del corpus: {ix.huella}", flush=True)
     print(f"[kb] topes: {LIMITE_POR_IP_HORA}/hora por IP, {TOPE_DIARIO}/día en total", flush=True)
     srv = ThreadingHTTPServer((HOST, PUERTO), Manejador)
     print(f"[web] http://{'127.0.0.1' if HOST in ('0.0.0.0', '::') else HOST}:{PUERTO}/   (Ctrl+C para parar)", flush=True)
