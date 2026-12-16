@@ -121,6 +121,21 @@ versión está sirviendo el servicio.
 (`knowledge_update` + `knowledge_export`) y se sustituye el fichero; un `git push` basta para que
 Render vuelva a desplegar.
 
+**El orden importa, y es este.** Los fragmentos los genera la copia local de «Los archivos», no
+GitHub, así que si se exporta antes de publicar el servicio sirve texto que todavía no es público y
+rompe la promesa de que cada respuesta se puede comprobar en el repositorio del libro.
+
+1. **Publicar la obra:** `cd ~/los-archivos && git push origin main` (comprobar
+   `git rev-list --left-right --count origin/main...HEAD` → `0 0`).
+2. **Actualizar la KB:** `knowledge_update` sobre `los-archivos` (incremental; el daemon de
+   pi-knowledge tiene que estar vivo).
+3. **Exportar:** `knowledge_export` → `~/los-archivos-kb-<aaaa-mm-dd>.jsonl`.
+4. **Realinear las líneas:** `python3 herramientas/reparar_lineas.py <export> ~/los-archivos kb.jsonl`
+   (sin esto, las citas `fichero:línea` apuntan a otro sitio; hay que hacerlo siempre).
+5. **Subir el chatbot:** `git commit` + `git push` de este repo → Render redespliega solo.
+6. **Comprobar:** `curl -s https://chat-los-archivos.onrender.com/healthz` y contrastar `corpus` con
+   `sha256sum kb.jsonl | cut -c1-12` y con el `raw.githubusercontent.com` del repo.
+
 ## Licencia
 
 El código de este repositorio es libre de usar. El texto del libro pertenece a su autor.
