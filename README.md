@@ -9,7 +9,7 @@ del libro.
 
 ## Cómo funciona
 
-1. Carga en memoria `kb.jsonl` (1.261 fragmentos del corpus, ~1,6 MB) y construye un índice **BM25**.
+1. Carga en memoria `kb.jsonl` (1.334 fragmentos del corpus, ~1,7 MB) y construye un índice **BM25**.
 2. Puntúa los fragmentos contra la pregunta y se queda con los 8 mejores, con un máximo de 3 por
    fichero.
 3. Los mete en el prompt, con su ubicación, y llama a un modelo vía OpenRouter: primero el
@@ -111,7 +111,7 @@ localiza el contenido completo de cada fragmento en el fichero real y reescribe
 python3 herramientas/reparar_lineas.py kb.jsonl ~/los-archivos kb.jsonl.nuevo
 ```
 
-Medido sobre el export del 2026-12-12: de un 30 % de fragmentos correctamente situados a un
+Medido sobre los exports del 2026-12-12 y del 2026-12-17: de un 30 % de fragmentos correctamente situados a un
 100 %. La huella del corpus desplegado se publica en `/healthz` (`corpus`), para saber qué
 versión está sirviendo el servicio.
 
