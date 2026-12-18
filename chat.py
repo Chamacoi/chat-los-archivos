@@ -169,6 +169,7 @@ class Indice:
         self.ruta = ruta
         self.chunks, self.docs, self.df = [], [], {}
         self.mtime = 0.0
+        self.fijado = None  # índice del fragmento de estado.json, si está en el corpus
         self.carga()
 
     def carga(self):
@@ -205,6 +206,13 @@ class Indice:
                     self.df[t] = self.df.get(t, 0) + 1
         self.avgdl = (sum(len(d) for d in self.docs) / len(self.docs)) if self.docs else 0.0
         self.n = len(self.docs)
+        # El estado canónico se fija: va siempre en el prompt. Son ~1 KB y es la única
+        # fuente de las cifras (capítulos escritos, palabras), que BM25 sólo acierta si la
+        # pregunta trae exactamente las palabras del fichero. Un dato de estado no debería
+        # depender de cómo se pregunte.
+        self.fijado = next(
+            (i for i, c in enumerate(self.chunks) if c.get("file_path") == "estado.json"), None
+        )
         try:
             self.huella = hashlib.sha256(self.ruta.read_bytes()).hexdigest()[:12]
         except OSError:
@@ -256,6 +264,9 @@ class Indice:
             scores[i] = s
             if len(elegidos) >= top_k:
                 break
+        if self.fijado is not None and self.fijado not in elegidos:
+            elegidos.insert(0, self.fijado)
+            scores.setdefault(self.fijado, 0.0)
         return [dict(self.chunks[i], _score=round(scores[i], 3)) for i in elegidos]
 
 

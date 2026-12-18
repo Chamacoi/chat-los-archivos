@@ -17,6 +17,10 @@ del libro.
    vacía, tiempo agotado), el de pago como reserva.
 4. Devuelve la respuesta junto con los fragmentos usados.
 
+El fragmento de **`estado.json`** va siempre en el prompt, el primero, aunque BM25 no lo puntúe:
+son ~1 KB y es la única fuente de las cifras de avance. Un dato de estado no debería depender de
+que la pregunta traiga exactamente las palabras del fichero.
+
 Sin base de datos, sin vectores, sin dependencias: solo la biblioteca estándar de Python. El
 servicio entero ocupa menos de 100 MB de RAM, así que cabe en el plan gratuito de Render.
 
@@ -164,6 +168,9 @@ rompe la promesa de que cada respuesta se puede comprobar en el repositorio del 
 3. **Exportar:** `knowledge_export` → `~/los-archivos-kb-<aaaa-mm-dd>.jsonl`.
 4. **Realinear las líneas:** `python3 herramientas/reparar_lineas.py <export> ~/los-archivos kb.jsonl`
    (sin esto, las citas `fichero:línea` apuntan a otro sitio; hay que hacerlo siempre).
+4 bis. **Añadir el estado canónico:** `python3 herramientas/anadir_estado.py` (idempotente).
+   La KB excluye `estado.json`, así que sin este paso el bot no puede decir cuántos capítulos hay
+   escritos ni cuántas palabras suman: el dato no está en lo que indexa.
 5. **Subir el chatbot:** `git commit` + `git push` de este repo → Render redespliega solo.
 6. **Comprobar:** `curl -s https://chat-los-archivos.onrender.com/healthz` y contrastar `corpus` con
    `sha256sum kb.jsonl | cut -c1-12` y con el `raw.githubusercontent.com` del repo.
