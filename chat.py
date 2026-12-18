@@ -47,7 +47,10 @@ MODELOS = [m.strip() for m in os.environ.get(
     "meta/muse-ember-1.1:free,deepseek/deepseek-v4.1-flash-1017",
 ).split(",") if m.strip()]
 MODELO = MODELOS[0]  # el preferido, para /api/salud y los mensajes
-TOP_K = int(os.environ.get("CHAT_TOP", "8"))
+# Fragmentos por consulta. 8 dejaba fuera pasajes que sí importan (recuentos, datos sueltos);
+# 12 los recupera en preguntas conceptuales, aunque para cifras exactas el problema no es el
+# número de fragmentos sino que el corpus no trae `estado.json` (ver README).
+TOP_K = int(os.environ.get("CHAT_TOP", "12"))
 MAX_POR_FICHERO = int(os.environ.get("CHAT_MAX_POR_FICHERO", "3"))
 # Los modelos de razonamiento gastan miles de tokens pensando antes de escribir: con un
 # techo bajo devuelven `content` vacío. 8000 deja sitio al razonamiento y a la respuesta.
