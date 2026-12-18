@@ -15,6 +15,7 @@ import time
 import unicodedata
 import urllib.request
 import urllib.error
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -358,9 +359,86 @@ def fuente(f):
     }
 
 
+# ------------------------------------------------------------------ A2A (1.0)
+# La tarjeta se sirve en /.well-known/agent-card.json y el protocolo habla JSON-RPC 2.0
+# en POST / (y /a2a). Reutiliza el mismo índice y los mismos modelos que el chat web.
+# Los topes son aparte y más bajos: aquí pregunta cualquiera que descubra la tarjeta, no
+# alguien que ha abierto la página.
+URL_PUBLICA = (
+    os.environ.get("CHAT_URL_PUBLICO")
+    or os.environ.get("RENDER_EXTERNAL_URL")
+    or f"http://127.0.0.1:{PUERTO}"
+).rstrip("/")
+A2A_POR_IP_HORA = int(os.environ.get("CHAT_A2A_POR_IP_HORA", "5"))
+A2A_TOPE_DIARIO = int(os.environ.get("CHAT_A2A_TOPE_DIARIO", "80"))
+
+# A2A 1.0: `supportedInterfaces` con `protocolVersion` en la interfaz, `securityRequirements`
+# en vez de `security`, y sin `preferredTransport` ni `stateTransitionHistory`.
+TARJETA = {
+    "name": "Los Archivos",
+    "description": (
+        "Agente de consulta sobre «Los Archivos», obra literaria de no ficción en castellano: "
+        "capítulos escritos, glosario, cronología, personas, fuentes y decisiones de composición. "
+        "Solo lectura, sobre el corpus indexado del proyecto."
+    ),
+    "supportedInterfaces": [
+        {"url": URL_PUBLICA, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
+    ],
+    "provider": {"organization": "Chamacoi", "url": "https://github.com/Chamacoi/Los-Archivos"},
+    "version": "0.1.0",
+    "documentationUrl": "https://github.com/Chamacoi/Los-Archivos",
+    "capabilities": {"streaming": False, "pushNotifications": False},
+    "defaultInputModes": ["text/plain"],
+    "defaultOutputModes": ["text/plain"],
+    "skills": [
+        {
+            "id": "consultar-obra",
+            "name": "Consultar la obra",
+            "description": (
+                "Responde qué dice el manuscrito sobre un capítulo, personaje, concepto, fecha o "
+                "decisión de composición, citando el capítulo o el fichero de donde sale el dato."
+            ),
+            "tags": ["literatura", "manuscrito", "glosario", "cronologia", "consultas"],
+            "examples": [
+                "¿De qué trata el capítulo I.27?",
+                "¿Quién es El Servidor y de dónde viene el nombre Token Insight?",
+                "¿Cuántos capítulos están escritos y cuántas palabras suman?",
+                "Explícame la decisión 148.",
+            ],
+            "inputModes": ["text/plain"],
+            "outputModes": ["text/plain"],
+        }
+    ],
+}
+
+SIN_FRAGMENTOS = (
+    "No consta en los fragmentos recuperados: la pregunta no casa con ningún pasaje de la base."
+)
+
+
+def texto_de_partes(message):
+    """Texto de un Message A2A. En 1.0 la parte es un miembro desnudo (`{"text": ...}`): el
+    nombre del miembro es el discriminador. Se acepta también `kind`/`type` del solape 0.3."""
+    partes = message.get("parts") if isinstance(message, dict) else None
+    trozos = []
+    for parte in partes or []:
+        if isinstance(parte, str):
+            trozos.append(parte)
+            continue
+        if not isinstance(parte, dict):
+            continue
+        if isinstance(parte.get("text"), str):
+            trozos.append(parte["text"])
+            continue
+        if (parte.get("kind") or parte.get("type")) == "text":
+            trozos.append(parte.get("text") or "")
+    return "\n".join(t for t in trozos if t.strip()).strip()
+
+
 class Manejador(BaseHTTPRequestHandler):
     indice: Indice = None  # type: ignore
     tope: "TopeGasto" = None  # type: ignore
+    tope_a2a: "TopeGasto" = None  # type: ignore
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[http] " + fmt % args + "\n")
@@ -398,12 +476,17 @@ class Manejador(BaseHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             html = (AQUI / "ui.html").read_bytes()
             return self._envia(200, html, "text/html; charset=utf-8")
+        if self.path in ("/.well-known/agent-card.json", "/.well-known/agent.json",
+                         "/agent-card.json"):
+            return self._envia(200, TARJETA)
         if self.path == "/api/salud":
             ix = self.indice
             return self._envia(200, {
                 "kb": str(ix.ruta), "chunks": ix.n, "vocabulario": len(ix.df),
                 "modelo": MODELO, "modelos": MODELOS, "clave": bool(clave_api()), "tope": self.tope.estado(),
                 "corpus": ix.huella,
+                "a2a": {"tarjeta": f"{URL_PUBLICA}/.well-known/agent-card.json",
+                        "protocolo": "1.0", "tope": self.tope_a2a.estado()},
             })
         if self.path in ("/healthz", "/health"):
             # ruta barata para el health check de Render: no toca el modelo ni la KB
@@ -417,6 +500,11 @@ class Manejador(BaseHTTPRequestHandler):
             datos = json.loads(self.rfile.read(largo) or b"{}")
         except json.JSONDecodeError:
             return self._envia(400, {"error": "JSON inválido"})
+        # A2A: JSON-RPC 2.0 en POST / y /a2a, antes de la validación de «pregunta», que no aplica.
+        if self.path in ("/", "/a2a"):
+            return self._rpc(datos)
+        if not isinstance(datos, dict):
+            return self._envia(400, {"error": "se esperaba un objeto JSON"})
         consulta = (datos.get("pregunta") or "").strip()
         if not consulta:
             return self._envia(400, {"error": "falta la pregunta"})
@@ -451,6 +539,89 @@ class Manejador(BaseHTTPRequestHandler):
 
         return self._envia(404, {"error": "no existe"})
 
+    # ------------------------------------------------------------ JSON-RPC (A2A)
+    def _rpc_error(self, ident, codigo, mensaje, extra=None):
+        error = {"code": codigo, "message": mensaje}
+        if extra:
+            error["data"] = extra
+        return self._envia(200, {"jsonrpc": "2.0", "id": ident, "error": error})
+
+    def _rpc(self, datos):
+        if (not isinstance(datos, dict) or datos.get("jsonrpc") != "2.0"
+                or not isinstance(datos.get("method"), str)):
+            return self._rpc_error(None, -32600, "invalid JSON-RPC 2.0 request")
+        metodo, ident = datos["method"], datos.get("id")
+        params = datos.get("params") or {}
+        self.log_message("a2a %s", metodo)
+
+        # A2A 1.0
+        if metodo == "SendMessage":
+            return self._a2a_send(params, ident, legacy=False)
+        if metodo in ("GetTask", "ListTasks", "CancelTask"):
+            return self._rpc_error(ident, -32601, "this agent is stateless: no tasks are stored")
+        if metodo in ("SendStreamingMessage", "SubscribeToTask"):
+            return self._rpc_error(ident, -32601, "streaming is not supported (capabilities.streaming=false)")
+        # A2A 0.3, durante el solape (apéndice A.2 de la especificación)
+        if metodo == "message/send":
+            return self._a2a_send(params, ident, legacy=True)
+        if metodo == "tasks/get":
+            return self._rpc_error(ident, -32601, "this agent is stateless: no tasks are stored")
+        if metodo == "message/stream":
+            return self._rpc_error(ident, -32601, "streaming is not supported (capabilities.streaming=false)")
+        return self._rpc_error(ident, -32601, f"method not supported: {metodo}")
+
+    def _a2a_send(self, params, ident, legacy=False):
+        message = params.get("message") if isinstance(params, dict) else None
+        if not isinstance(message, dict):
+            return self._rpc_error(ident, -32602, "params.message is required")
+        consulta = texto_de_partes(message)
+        if not consulta:
+            return self._rpc_error(ident, -32602, "message.parts contains no text part")
+        if len(consulta) > MAX_PREGUNTA:
+            return self._rpc_error(ident, -32602,
+                                   f"message too long ({len(consulta)} > {MAX_PREGUNTA} chars)")
+        context_id = message.get("contextId") or str(uuid.uuid4())
+
+        frags = self.indice.busca(consulta)
+        fuentes = [fuente(f) for f in frags]
+        if not frags:
+            texto, meta = SIN_FRAGMENTOS, "sin fragmentos"
+        elif not clave_api():
+            # Sin modelo configurado el agente no inventa: devuelve el material recuperado.
+            lista = "; ".join(f"{f['fichero']}:{f['lineas']}" for f in fuentes[:5])
+            texto = ("Modo recuperación: no hay modelo configurado. "
+                     f"Los pasajes con mejor puntuación son {lista}.")
+            meta = "sin modelo"
+        else:
+            # El tope solo se comprueba cuando de verdad se va a gastar dinero.
+            permitido, motivo, espera = self.tope_a2a.comprueba(
+                ip_cliente(self.headers, self.client_address))
+            if not permitido:
+                return self._rpc_error(ident, -32000, motivo, {"retry_after_s": espera})
+            texto, meta = consulta_modelo(consulta, frags)
+            if texto is None:
+                return self._rpc_error(ident, -32603, "the agent could not complete the request",
+                                       {"reason": str(meta)[:300]})
+
+        mensaje = {
+            "messageId": str(uuid.uuid4()),
+            "contextId": context_id,
+            "role": "ROLE_AGENT",
+            "parts": [{"text": texto}],
+            "metadata": {
+                "modelo": str(meta),
+                "fuentes": [{"fichero": f["fichero"], "lineas": f["lineas"]} for f in fuentes],
+            },
+        }
+        # 1.0 responde `{ message }`; un cliente 0.3 que siga llamando `message/send` recibe
+        # la forma 0.3 que conoce: `kind` y rol en minúscula.
+        resultado = (
+            {**mensaje, "role": "agent", "kind": "message",
+             "parts": [{"kind": "text", "text": texto}]}
+            if legacy else {"message": mensaje}
+        )
+        return self._envia(200, {"jsonrpc": "2.0", "id": ident, "result": resultado})
+
 
 def main():
     ix = Indice(KB)
@@ -460,8 +631,11 @@ def main():
           f"(factor {FACTOR_ARCHIVADO}, {ix.n_archivados} fragmentos afectados)", flush=True)
     Manejador.indice = ix
     Manejador.tope = TopeGasto(LIMITE_POR_IP_HORA, TOPE_DIARIO)
+    Manejador.tope_a2a = TopeGasto(A2A_POR_IP_HORA, A2A_TOPE_DIARIO)
     print(f"[kb] huella del corpus: {ix.huella}", flush=True)
     print(f"[kb] topes: {LIMITE_POR_IP_HORA}/hora por IP, {TOPE_DIARIO}/día en total", flush=True)
+    print(f"[a2a] tarjeta: {URL_PUBLICA}/.well-known/agent-card.json"
+          f"   topes: {A2A_POR_IP_HORA}/hora por IP, {A2A_TOPE_DIARIO}/día en total", flush=True)
     srv = ThreadingHTTPServer((HOST, PUERTO), Manejador)
     print(f"[web] http://{'127.0.0.1' if HOST in ('0.0.0.0', '::') else HOST}:{PUERTO}/   (Ctrl+C para parar)", flush=True)
     if HOST in ("0.0.0.0", "::"):

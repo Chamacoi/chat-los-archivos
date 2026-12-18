@@ -22,3 +22,10 @@ services:
         value: "200"
       - key: CHAT_MAX_TOKENS
         value: "8000"
+      # Agente A2A: mismo índice y mismos modelos, con topes propios y más bajos porque
+      # aquí pregunta cualquiera que descubra la tarjeta, no quien abre la página.
+      # La URL pública sale sola de RENDER_EXTERNAL_URL.
+      - key: CHAT_A2A_POR_IP_HORA
+        value: "5"
+      - key: CHAT_A2A_TOPE_DIARIO
+        value: "80"

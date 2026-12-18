@@ -48,6 +48,9 @@ Sin clave funciona igual en modo recuperación: muestra los fragmentos y no llam
 | `CHAT_KB` | `kb.jsonl` | ruta del corpus |
 | `CHAT_PENALIZA_ARCHIVADO` | `1` | marca como archivo los repasos antiguos de §0 |
 | `CHAT_FACTOR_ARCHIVADO` | `0.45` | cuánto se les penaliza |
+| `CHAT_URL_PUBLICO` | `RENDER_EXTERNAL_URL`, o la IP local | origen público que declara la tarjeta A2A |
+| `CHAT_A2A_POR_IP_HORA` | `5` | tope A2A por IP y hora (aparte del de la web) |
+| `CHAT_A2A_TOPE_DIARIO` | `80` | tope A2A global diario |
 
 ## Elegir modelo y cadena de reserva
 
@@ -98,6 +101,35 @@ Incluye `render.yaml` (Blueprint): *New → Blueprint*, elige este repositorio y
 - `GET /api/salud` — fragmentos, modelos (lista), contadores de tope.
 - `POST /api/chat` — `{"pregunta": "..."}` → respuesta + fuentes.
 - `POST /api/buscar` — `{"pregunta": "..."}` → solo fragmentos, sin gastar modelo.
+- `GET /.well-known/agent-card.json` — **Agent Card A2A 1.0** (también en `/agent.json`, ruta antigua).
+- `POST /` y `POST /a2a` — **JSON-RPC 2.0 del protocolo A2A**.
+
+## Agente A2A
+
+El mismo índice y los mismos modelos, expuestos como agente A2A 1.0. La tarjeta declara
+`supportedInterfaces[{url, protocolBinding: "JSONRPC", protocolVersion: "1.0"}]` y el método es
+`SendMessage`, cuyo resultado es `{ message }` con `role: "ROLE_AGENT"` y partes `{ text }`; las
+fuentes recuperadas viajan en `message.metadata.fuentes`.
+
+```sh
+curl -s https://chat-los-archivos.onrender.com/.well-known/agent-card.json
+
+curl -s -X POST https://chat-los-archivos.onrender.com/ \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":"1","method":"SendMessage","params":{"message":{
+        "role":"ROLE_USER","messageId":"m1",
+        "parts":[{"text":"¿Quién es El Servidor?"}]}}}'
+```
+
+Notas:
+
+- Los métodos 0.3 `message/send`, `tasks/get` y `message/stream` siguen aceptándose y se responden
+  con las formas 0.3 (apéndice A.2 de la especificación). `GetTask`, `ListTasks`, `CancelTask`,
+  `SendStreamingMessage` y `SubscribeToTask` contestan `-32601`: no hay estado ni streaming.
+- **No hay autenticación**: cualquiera que descubra la tarjeta puede preguntar. Por eso los topes
+  son aparte y más bajos (5/hora por IP, 80/día), y `A2A_TOPE_DIARIO` es la factura que te protege.
+- En el plan gratuito de Render el servicio **duerme** sin tráfico: el primer `SendMessage` tras la
+  siesta tarda en arrancar.
 
 ## Realinear las líneas del corpus
 
